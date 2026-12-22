@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Plus, MapPin, MessageCircle, CheckCircle2, X, ImagePlus } from 'lucide-react';
 import API from '../api';
+import ImageCarousel from '../components/ImageCarousel';
+
 
   export default function Listings({ category, user, onStartChat }) {
 
@@ -21,7 +23,7 @@ import API from '../api';
     description: '',
     price: '',
     location: '',
-    image: null,
+    images: [],
   });
 
   const fetchItems = async () => {
@@ -59,7 +61,8 @@ import API from '../api';
       fd.append('description', form.description);
       if (isMarket) fd.append('price', form.price);
       fd.append('location', form.location);
-      if (form.image) fd.append('image', form.image);
+      form.images.forEach((file) => fd.append('images', file));
+
 
       const { data } = await API.post('/listings', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -72,7 +75,7 @@ import API from '../api';
         description: '',
         price: '',
         location: '',
-        image: null,
+        images: [],
       });
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to post');
@@ -143,7 +146,8 @@ import API from '../api';
             return (
               <div key={item._id} className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
                 {item.image && (
-                  <img src={item.image} alt={item.title} className="w-full h-48 object-cover" />
+                  <ImageCarousel images={item.images?.length ? item.images : item.image ? [item.image] : []} heightClass="h-52" />
+
                 )}
                 <div className="p-4 space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -271,15 +275,23 @@ import API from '../api';
               />
 
               <label className="flex items-center gap-2 p-3 rounded-xl bg-slate-950 border border-dashed border-slate-700 text-xs text-slate-400 cursor-pointer">
-                <ImagePlus size={16} />
-                <span>{form.image ? form.image.name : 'Upload Photo (optional, max 5MB)'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => setForm({ ...form, image: e.target.files[0] })}
-                />
-              </label>
+  <ImagePlus size={16} />
+  <span>
+    {form.images.length > 0
+      ? `${form.images.length} photo(s) selected`
+      : 'Upload Photos (up to 10 images)'}
+  </span>
+  <input
+    type="file"
+    accept="image/*"
+    multiple
+    className="hidden"
+    onChange={(e) =>
+      setForm({ ...form, images: Array.from(e.target.files).slice(0, 10) })
+    }
+  />
+</label>
+
 
               <button
                 disabled={submitting}

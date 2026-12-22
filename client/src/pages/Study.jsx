@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Search, FileText, Download, X, UploadCloud } from 'lucide-react';
 import API from '../api';
+import ImageCarousel from '../components/ImageCarousel';
 
 export default function Study() {
   const types = ['NOTES', 'PYQ', 'LAB', 'OTHER'];
@@ -17,7 +18,7 @@ export default function Study() {
     subject: '',
     semester: '',
     type: 'NOTES',
-    file: null,
+    files: [],
   });
 
   const fetchMaterials = async () => {
@@ -44,7 +45,8 @@ export default function Study() {
 
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!form.file) return alert('Please select a PDF or image file');
+    if (form.files.length === 0) return alert('Please select a PDF or image file');
+
     setSubmitting(true);
     try {
       const fd = new FormData();
@@ -52,14 +54,14 @@ export default function Study() {
       fd.append('subject', form.subject);
       fd.append('semester', form.semester);
       fd.append('type', form.type);
-      fd.append('file', form.file);
+      form.files.forEach((file) => fd.append('files', file));
 
       const { data } = await API.post('/study', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setMaterials([data, ...materials]);
       setShowModal(false);
-      setForm({ title: '', subject: '', semester: '', type: 'NOTES', file: null });
+      setForm({ title: '', subject: '', semester: '', type: 'NOTES', files: [] });
     } catch (err) {
       alert(err.response?.data?.message || 'Upload failed');
     } finally {
@@ -155,6 +157,12 @@ export default function Study() {
                 </div>
               </div>
 
+              {item.fileUrls?.length > 1 && (
+                <div className="rounded-xl overflow-hidden">
+                  <ImageCarousel images={item.fileUrls} heightClass="h-48" />
+                </div>
+              )}
+
               <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
                 <div className="text-xs min-w-0">
                   <p className="font-semibold text-slate-200 truncate">{item.uploadedBy?.name}</p>
@@ -225,13 +233,18 @@ export default function Study() {
               <label className="flex items-center gap-2 p-3 rounded-xl bg-slate-950 border border-dashed border-slate-700 text-xs text-slate-400 cursor-pointer">
                 <UploadCloud size={16} />
                 <span className="truncate">
-                  {form.file ? form.file.name : 'Select PDF or Image (max 10MB)'}
+                  {form.files.length > 0
+                    ? `${form.files.length} file(s) selected`
+                    : 'Select PDF or up to 10 Images'}
                 </span>
                 <input
                   type="file"
                   accept=".pdf,image/*"
+                  multiple
                   className="hidden"
-                  onChange={(e) => setForm({ ...form, file: e.target.files[0] })}
+                  onChange={(e) =>
+                    setForm({ ...form, files: Array.from(e.target.files).slice(0, 10) })
+                  }
                 />
               </label>
 

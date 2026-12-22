@@ -1,16 +1,15 @@
 import { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
-import { Flame, ShoppingBag, SearchCheck, BookOpen, MessageCircle, LogOut } from 'lucide-react';
+import socket from './socket';
+import { Flame, ShoppingBag, SearchCheck, BookOpen, MessageCircle, User } from 'lucide-react';
 import API from './api';
 import Auth from './pages/Auth';
 import Listings from './pages/Listings';
 import Chat from './pages/Chat';
 import Study from './pages/Study';
 import Feed from './pages/Feed';
+import Profile from './pages/Profile';
 
 
-
-const socket = io('http://localhost:5000');
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -89,13 +88,18 @@ export default function App() {
               <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-slate-950" />
             )}
           </button>
-          <button
-            onClick={handleLogout}
-            title="Logout"
-            className="p-2 rounded-full bg-slate-900 text-slate-300 hover:text-red-400"
+                    <button
+            onClick={() => setActiveTab('profile')}
+            title="Profile"
+            className={`p-2 rounded-full transition ${
+              activeTab === 'profile'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-900 text-slate-300 hover:text-white'
+            }`}
           >
-            <LogOut size={18} />
+            <User size={18} />
           </button>
+
         </div>
       </header>
 
@@ -119,6 +123,7 @@ export default function App() {
 
                 {activeTab === 'study' && <Study />}
         
+                        {activeTab === 'profile' && <Profile onLogout={handleLogout} />}
 
       </main>
 

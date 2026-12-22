@@ -13,11 +13,25 @@ connectDB();
 const app = express();
 const server = http.createServer(app);
 
-const io = new Server(server, {
-  cors: { origin: '*' },
-});
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((url) => url.trim().replace(/\/$/, ''))
+  .filter(Boolean);
 
-app.use(cors());
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow non-browser tools like Postman (no Origin header)
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+};
+
+  const io = new Server(server, { cors: corsOptions });
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // Routes
@@ -29,10 +43,9 @@ app.use('/api/listings', require('./routes/listingRoutes'));
 app.use('/api/chat', require('./routes/chatRoutes'));
 app.use('/api/study', require('./routes/studyRoutes'));
 app.use('/api/feed', require('./routes/feedRoutes'));
+app.use('/api/profile', require('./routes/profileRoutes'));
 
-
-// Real-Time Socket.io Events
-// Real-Time Socket.io Events
+  // Real-Time Socket.io Events
 io.on('connection', (socket) => {
   // 1. Personal room for unread notifications
   socket.on('join_user', (userId) => {
@@ -70,9 +83,8 @@ io.on('connection', (socket) => {
       console.error('Socket message error:', err.message);
     }
   });
-});
-
-
+  });
+  
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
   console.log(`UniKrew server running on port ${PORT}`);

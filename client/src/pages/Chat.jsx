@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
+import socket from '../socket';
 import { ArrowLeft, Send, MessageCircle } from 'lucide-react';
 import API from '../api';
 
-const socket = io('http://localhost:5000');
+
 
 export default function Chat({ user, initialConversation, onClearInitial }) {
   const myId = user.id || user._id;

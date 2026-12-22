@@ -49,8 +49,9 @@ exports.createPost = async (req, res) => {
 exports.getPosts = async (req, res) => {
   try {
     const posts = await Post.find()
-      .populate('author', 'name')
-      .populate('comments.user', 'name')
+      .populate('author', 'name avatar')
+      .populate('comments.user', 'name avatar')
+      .populate('comments.replies.user', 'name avatar')
       .sort({ createdAt: -1 });
 
     res.json(posts);
@@ -94,8 +95,60 @@ exports.addComment = async (req, res) => {
     await post.save();
 
     await post.populate('comments.user', 'name');
+    await post.populate('comments.replies.user', 'name');
     res.status(201).json({ comments: post.comments });
   } catch (error) {
     res.status(500).json({ message: 'Failed to add comment', error: error.message });
   }
 };
+
+// PATCH /api/feed/:postId/comment/:commentId/like — Like or unlike a comment
+exports.toggleCommentLike = async (req, res) => {
+  try {
+    const post = await Post.findById(req.params.postId);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+
+    const comment = post.comments.id(req.params.commentId);
+    if (!comment) return res.status(404).json({ message: 'Comment not found' });
+
+    const userId = req.user._id.toString();
+    const alreadyLiked = comment.likes.some((id) => id.toString() === userId);
+
+    if (alreadyLiked) {
+      comment.likes = comment.likes.filter((id) => id.toString() !== userId);
+    } else {
+      comment.likes.push(req.user._id);
+    }
+
+    await post.save();
+    await post.populate('comments.user', 'name');
+    await post.populate('comments.replies.user', 'name');
+    res.json({ comments: post.comments });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to like comment', error: error.message });
+  }
+};
+
+// POST /api/feed/:postId/comment/:commentId/reply — Reply to a comment
+exports.addCommentReply = async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text?.trim()) return res.status(400).json({ message: 'Reply cannot be empty' });
+
+    const post = await Post.findById(req.params.postId);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+
+    const comment = post.comments.id(req.params.commentId);
+    if (!comment) return res.status(404).json({ message: 'Comment not found' });
+
+    comment.replies.push({ user: req.user._id, text: text.trim() });
+    await post.save();
+
+    await post.populate('comments.user', 'name');
+    await post.populate('comments.replies.user', 'name');
+    res.status(201).json({ comments: post.comments });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to add reply', error: error.message });
+  }
+};
+
