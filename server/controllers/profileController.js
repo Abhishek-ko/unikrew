@@ -6,7 +6,8 @@ const StudyMaterial = require('../models/StudyMaterial');
 const cloudinary = require('../config/cloudinary');
 const { destroyCloudinaryUrls } = require('../utils/helpers');
 
-const SAFE_USER_SELECT = '-password -otp -otpExpiry -otpAttempts -otpLastSentAt';
+const SAFE_USER_SELECT =
+  '-password -otp -otpExpiry -otpAttempts -otpLastSentAt -resetOtp -resetOtpExpiry -resetOtpAttempts -resetOtpLastSentAt';
 const AUTHOR_SELECT = 'name avatar course year';
 
 // GET /api/profile/me — Private profile info + user's own content + saved bookmarks

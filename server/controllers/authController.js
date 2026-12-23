@@ -90,7 +90,7 @@ exports.register = async (req, res) => {
     }
 
     try {
-      await sendOtpEmail({ to: normalizedEmail, otp, name: name.trim() });
+      await sendOtpEmail({ to: normalizedEmail, otp, name: name.trim(), purpose: 'verify' });
     } catch (mailError) {
       console.error('OTP email error:', mailError.message);
       return res.status(500).json({
@@ -131,7 +131,7 @@ exports.resendOtp = async (req, res) => {
     user.otpLastSentAt = new Date();
     await user.save();
 
-    await sendOtpEmail({ to: normalizedEmail, otp, name: user.name });
+    await sendOtpEmail({ to: normalizedEmail, otp, name: user.name, purpose: 'verify' });
     res.json({ message: 'A new 6-digit OTP has been sent to your email' });
   } catch (error) {
     res.status(500).json({ message: 'Failed to resend OTP', error: error.message });
@@ -223,7 +223,123 @@ exports.login = async (req, res) => {
   }
 };
 
-// 5. GET /api/auth/me — Get logged-in user profile (Protected)
+// 5. POST /api/auth/forgot-password — Send 6-digit password reset code
+exports.forgotPassword = async (req, res) => {
+  try {
+    const { collegeEmail } = req.body;
+    if (!collegeEmail?.trim()) {
+      return res.status(400).json({ message: 'Please enter your college email' });
+    }
+
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+
+    const user = await User.findOne({ collegeEmail: normalizedEmail });
+    if (!user) {
+      return res.status(404).json({ message: 'No account found with this email' });
+    }
+
+    if (
+      user.resetOtpLastSentAt &&
+      Date.now() - user.resetOtpLastSentAt.getTime() < OTP_COOLDOWN_MS
+    ) {
+      const waitSec = Math.ceil(
+        (OTP_COOLDOWN_MS - (Date.now() - user.resetOtpLastSentAt.getTime())) / 1000
+      );
+      return res.status(429).json({
+        message: `Please wait ${waitSec}s before requesting another code`,
+      });
+    }
+
+    const otp = generateOtp();
+    user.resetOtp = otp;
+    user.resetOtpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+    user.resetOtpAttempts = 0;
+    user.resetOtpLastSentAt = new Date();
+    await user.save();
+
+    try {
+      await sendOtpEmail({ to: normalizedEmail, otp, name: user.name, purpose: 'reset' });
+    } catch (mailError) {
+      console.error('Reset email error:', mailError.message);
+      return res.status(500).json({
+        message: 'Failed to send reset code email. Please try again in a moment.',
+      });
+    }
+
+    res.json({ message: 'Password reset code sent to your college email!' });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// 6. POST /api/auth/reset-password — Verify reset OTP & update password
+exports.resetPassword = async (req, res) => {
+  try {
+    const { collegeEmail, otp, newPassword } = req.body;
+
+    if (!collegeEmail?.trim() || !otp?.trim() || !newPassword) {
+      return res.status(400).json({ message: 'Email, reset code, and new password are required' });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+
+    const user = await User.findOne({ collegeEmail: normalizedEmail });
+    if (!user) {
+      return res.status(404).json({ message: 'Account not found' });
+    }
+
+    if ((user.resetOtpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+      return res.status(429).json({
+        message: 'Too many wrong attempts. Please request a new reset code.',
+      });
+    }
+
+    if (
+      !user.resetOtp ||
+      !user.resetOtpExpiry ||
+      user.resetOtpExpiry.getTime() < Date.now()
+    ) {
+      return res.status(400).json({ message: 'Reset code expired. Please request a new one.' });
+    }
+
+    if (user.resetOtp !== cleanOtp) {
+      user.resetOtpAttempts = (user.resetOtpAttempts || 0) + 1;
+      await user.save();
+      const left = Math.max(0, MAX_OTP_ATTEMPTS - user.resetOtpAttempts);
+      return res.status(400).json({
+        message:
+          left > 0
+            ? `Invalid reset code. ${left} attempt(s) left.`
+            : 'Invalid reset code. Please request a new one.',
+      });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.isVerified = true;
+    user.resetOtp = undefined;
+    user.resetOtpExpiry = undefined;
+    user.resetOtpAttempts = 0;
+    user.resetOtpLastSentAt = undefined;
+    user.otp = undefined;
+    user.otpExpiry = undefined;
+    user.otpAttempts = 0;
+    user.otpLastSentAt = undefined;
+    await user.save();
+
+    res.json({ message: 'Password updated! You can log in now.' });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// 7. GET /api/auth/me — Get logged-in user profile (Protected)
 exports.getMe = async (req, res) => {
   res.json(formatUser(req.user));
 };

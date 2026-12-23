@@ -211,6 +211,15 @@ dialog.uk-dialog::backdrop {
   border-color: var(--ink);
   box-shadow: 0 0 0 3px var(--surface-muted);
 }
+.uk-input:-webkit-autofill,
+.uk-input:-webkit-autofill:hover,
+.uk-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  -webkit-box-shadow: 0 0 0px 1000px var(--surface) inset;
+  box-shadow: 0 0 0px 1000px var(--surface) inset;
+  caret-color: var(--ink);
+  transition: background-color 5000s ease-in-out 0s;
+}
 
 .uk-btn-primary {
   background: var(--btn-dark);
