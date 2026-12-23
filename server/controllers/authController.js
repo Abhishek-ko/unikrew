@@ -1,110 +1,214 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { sendOtpEmail } = require('../utils/sendEmail');
 
-// Helper: Generate JWT Token
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
-};
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 30 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
 
-// 1. POST /api/auth/register — Register student & generate 6-digit OTP
+const generateToken = (id) => jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+const generateOtp = () => crypto.randomInt(100000, 1000000).toString();
+
+const formatUser = (user) => ({
+  id: user._id,
+  name: user.name,
+  collegeEmail: user.collegeEmail,
+  phone: user.phone,
+  course: user.course,
+  year: user.year,
+  section: user.section,
+  bio: user.bio || '',
+  avatar: user.avatar || '',
+  savedPosts: user.savedPosts || [],
+  savedMaterials: user.savedMaterials || [],
+});
+
+// 1. POST /api/auth/register — Register student & send 6-digit OTP email
 exports.register = async (req, res) => {
   try {
     const { name, collegeEmail, password, phone, course, year, section } = req.body;
 
-    if (!name || !collegeEmail || !password || !phone || !course || !year || !section) {
+    if (
+      !name?.trim() ||
+      !collegeEmail?.trim() ||
+      !password ||
+      !phone?.trim() ||
+      !course?.trim() ||
+      !year?.trim() ||
+      !section?.trim()
+    ) {
       return res.status(400).json({ message: 'All fields are required' });
     }
 
-    const existingUser = await User.findOne({ collegeEmail });
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    const existingUser = await User.findOne({ collegeEmail: normalizedEmail });
     if (existingUser && existingUser.isVerified) {
       return res.status(400).json({ message: 'Account already exists with this email' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    const otp = generateOtp();
+    const otpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+    const now = new Date();
 
     if (existingUser && !existingUser.isVerified) {
-      // Update unverified user with fresh OTP
-      existingUser.name = name;
+      existingUser.name = name.trim();
       existingUser.password = hashedPassword;
-      existingUser.phone = phone;
-      existingUser.course = course;
-      existingUser.year = year;
-      existingUser.section = section;
+      existingUser.phone = phone.trim();
+      existingUser.course = course.trim();
+      existingUser.year = year.trim();
+      existingUser.section = section.trim();
       existingUser.otp = otp;
       existingUser.otpExpiry = otpExpiry;
+      existingUser.otpAttempts = 0;
+      existingUser.otpLastSentAt = now;
       await existingUser.save();
     } else {
       await User.create({
-        name,
-        collegeEmail,
+        name: name.trim(),
+        collegeEmail: normalizedEmail,
         password: hashedPassword,
-        phone,
-        course,
-        year,
-        section,
+        phone: phone.trim(),
+        course: course.trim(),
+        year: year.trim(),
+        section: section.trim(),
         otp,
         otpExpiry,
+        otpAttempts: 0,
+        otpLastSentAt: now,
       });
     }
 
-    // Prints OTP in terminal for instant local testing
-    console.log(`\n🔑 [UniKrew OTP] Email: ${collegeEmail} | OTP: ${otp}\n`);
+    try {
+      await sendOtpEmail({ to: normalizedEmail, otp, name: name.trim() });
+    } catch (mailError) {
+      console.error('OTP email error:', mailError.message);
+      return res.status(500).json({
+        message: 'Account saved, but failed to send OTP email. Use Resend OTP to try again.',
+      });
+    }
 
-    res.status(201).json({
-      message: 'OTP generated! Check your email (or terminal in dev mode).',
-    });
+    res.status(201).json({ message: 'OTP sent to your college email!' });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
-// 2. POST /api/auth/verify-otp — Verify OTP & log the user in
+// 2. POST /api/auth/resend-otp — Resend verification code with 30s cooldown
+exports.resendOtp = async (req, res) => {
+  try {
+    const { collegeEmail } = req.body;
+    if (!collegeEmail?.trim()) {
+      return res.status(400).json({ message: 'Email is required' });
+    }
+
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+    const user = await User.findOne({ collegeEmail: normalizedEmail });
+    if (!user) return res.status(404).json({ message: 'Account not found. Please sign up first.' });
+    if (user.isVerified) return res.status(400).json({ message: 'Account is already verified' });
+
+    if (user.otpLastSentAt && Date.now() - user.otpLastSentAt.getTime() < OTP_COOLDOWN_MS) {
+      const waitSec = Math.ceil(
+        (OTP_COOLDOWN_MS - (Date.now() - user.otpLastSentAt.getTime())) / 1000
+      );
+      return res.status(429).json({ message: `Please wait ${waitSec}s before requesting a new code` });
+    }
+
+    const otp = generateOtp();
+    user.otp = otp;
+    user.otpExpiry = new Date(Date.now() + OTP_EXPIRY_MS);
+    user.otpAttempts = 0;
+    user.otpLastSentAt = new Date();
+    await user.save();
+
+    await sendOtpEmail({ to: normalizedEmail, otp, name: user.name });
+    res.json({ message: 'A new 6-digit OTP has been sent to your email' });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to resend OTP', error: error.message });
+  }
+};
+
+// 3. POST /api/auth/verify-otp — Verify OTP & log the user in
 exports.verifyOtp = async (req, res) => {
   try {
     const { collegeEmail, otp } = req.body;
 
-    const user = await User.findOne({ collegeEmail });
+    if (!collegeEmail?.trim() || !otp?.trim()) {
+      return res.status(400).json({ message: 'Email and OTP are required' });
+    }
+
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+    const cleanOtp = otp.trim();
+
+    const user = await User.findOne({ collegeEmail: normalizedEmail });
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (user.isVerified) return res.status(400).json({ message: 'Already verified' });
 
-    if (user.otp !== otp || user.otpExpiry < Date.now()) {
-      return res.status(400).json({ message: 'Invalid or expired OTP' });
+    if ((user.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
+      return res.status(429).json({
+        message: 'Too many wrong attempts. Please tap Resend OTP for a fresh code.',
+      });
+    }
+
+    if (!user.otp || !user.otpExpiry || user.otpExpiry.getTime() < Date.now()) {
+      return res.status(400).json({ message: 'OTP expired. Please request a new code.' });
+    }
+
+    if (user.otp !== cleanOtp) {
+      user.otpAttempts = (user.otpAttempts || 0) + 1;
+      await user.save();
+      const left = Math.max(0, MAX_OTP_ATTEMPTS - user.otpAttempts);
+      return res.status(400).json({
+        message: left > 0 ? `Invalid OTP. ${left} attempt(s) left.` : 'Invalid OTP. Please resend a new code.',
+      });
     }
 
     user.isVerified = true;
     user.otp = undefined;
     user.otpExpiry = undefined;
+    user.otpAttempts = 0;
+    user.otpLastSentAt = undefined;
     await user.save();
 
     res.json({
       message: 'Email verified successfully!',
       token: generateToken(user._id),
-      user: {
-        id: user._id,
-        name: user.name,
-        collegeEmail: user.collegeEmail,
-        course: user.course,
-        year: user.year,
-        section: user.section,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
-// 3. POST /api/auth/login — Login with email & password
+// 4. POST /api/auth/login — Login with email & password
 exports.login = async (req, res) => {
   try {
     const { collegeEmail, password } = req.body;
 
-    const user = await User.findOne({ collegeEmail });
+    if (!collegeEmail?.trim() || !password) {
+      return res.status(400).json({ message: 'Email and password are required' });
+    }
+
+    const normalizedEmail = collegeEmail.trim().toLowerCase();
+
+    const user = await User.findOne({ collegeEmail: normalizedEmail });
     if (!user) return res.status(400).json({ message: 'Invalid email or password' });
     if (!user.isVerified) {
-      return res.status(403).json({ message: 'Please verify your email OTP first' });
+      return res.status(403).json({
+        message: 'Please verify your email OTP first',
+        needsVerification: true,
+        collegeEmail: normalizedEmail,
+      });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
@@ -112,22 +216,14 @@ exports.login = async (req, res) => {
 
     res.json({
       token: generateToken(user._id),
-      user: {
-        id: user._id,
-        name: user.name,
-        collegeEmail: user.collegeEmail,
-        phone: user.phone,
-        course: user.course,
-        year: user.year,
-        section: user.section,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
-// 4. GET /api/auth/me — Get logged-in user profile (Protected)
+// 5. GET /api/auth/me — Get logged-in user profile (Protected)
 exports.getMe = async (req, res) => {
-  res.json(req.user);
+  res.json(formatUser(req.user));
 };

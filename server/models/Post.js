@@ -21,13 +21,16 @@ const postSchema = new mongoose.Schema(
         user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
         text: { type: String, required: true, trim: true },
         likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
-        replies: [
+                replies: [
           {
             user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+            replyTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
             text: { type: String, required: true, trim: true },
+            likes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
             createdAt: { type: Date, default: Date.now },
           },
         ],
+
         createdAt: { type: Date, default: Date.now },
       },
     ],
