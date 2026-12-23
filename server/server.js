@@ -18,7 +18,12 @@ const server = http.createServer(app);
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
-  .map((url) => url.trim().replace(/^['"]|['"]$/g, '').replace(/\/$/, ''))
+  .map((raw) => {
+    let val = raw.trim();
+    const mdMatch = val.match(/\((https?:\/\/[^)\s]+)\)/);
+    if (mdMatch) val = mdMatch[1];
+    return val.replace(/^['"`\[\s]+|['"`\]\s]+$/g, '').replace(/\/$/, '');
+  })
   .filter(Boolean);
 
 const corsOptions = {
